@@ -1,0 +1,415 @@
+--====================================
+-- JUVO HUB - FINAL POLISHED VERSION
+-- All features intact
+-- Frisbee trajectory replaced with smooth parts-based system
+--====================================
+
+-- SERVICES
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local LP = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+
+--====================================
+-- CONFIG
+--====================================
+
+local DISC_TOOL_NAME = "Disc"
+
+-- Catch Zone
+local CATCH_RADIUS = 5.5
+local CATCH_COLOR = Color3.fromRGB(90, 170, 255)
+local CATCH_TRANSPARENCY = 0.75
+
+-- Camera Assist
+local CAM_OFFSET_HELD = Vector3.new(0, 1.8, 0)
+local CAM_OFFSET_DEFAULT = Vector3.zero
+local FOV_HELD_BONUS = 7
+local TWEEN_TIME = 0.2
+
+-- Jump Values
+local JumpBoostValues = {
+	Normal = 0,
+	Medium = 22.5,
+	High = 30
+}
+
+--====================================
+-- CHARACTER BINDING
+--====================================
+
+local Char, Hum, HRP
+local function BindCharacter(char)
+	Char = char
+	Hum = char:WaitForChild("Humanoid")
+	HRP = char:WaitForChild("HumanoidRootPart")
+	Hum.CameraOffset = Vector3.zero
+end
+
+BindCharacter(LP.Character or LP.CharacterAdded:Wait())
+LP.CharacterAdded:Connect(BindCharacter)
+
+--====================================
+-- STATE
+--====================================
+
+local SpeedEnabled = false
+local SpeedValue = 19.2
+
+local JumpMode = "Normal"
+local JumpLocked = false
+
+local CatchZoneEnabled = true
+local CameraAssistEnabled = true
+local TrajectoryEnabled = true
+
+local DefaultFOV = Camera.FieldOfView
+
+--====================================
+-- UI SETUP
+--====================================
+
+local gui = Instance.new("ScreenGui", LP.PlayerGui)
+gui.Name = "JuvoHub"
+gui.ResetOnSpawn = false
+
+local frame = Instance.new("Frame", gui)
+frame.Size = UDim2.fromOffset(280, 520)
+frame.Position = UDim2.fromScale(0.06, 0.2)
+frame.BackgroundColor3 = Color3.fromRGB(12, 18, 32)
+frame.BackgroundTransparency = 0.1
+frame.BorderSizePixel = 0
+frame.Active = true
+frame.Draggable = true
+frame.ClipsDescendants = true
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 12)
+
+local title = Instance.new("TextLabel", frame)
+title.Size = UDim2.fromOffset(280, 40)
+title.Text = "JUVO HUB"
+title.Font = Enum.Font.GothamBold
+title.TextScaled = true
+title.TextColor3 = Color3.new(1,1,1)
+title.BackgroundColor3 = Color3.fromRGB(8,14,26)
+title.BorderSizePixel = 0
+Instance.new("UICorner", title).CornerRadius = UDim.new(0, 12)
+
+--====================================
+-- UI HELPERS
+--====================================
+
+local function makeButton(text, y, callback)
+	local btn = Instance.new("TextButton", frame)
+	btn.Size = UDim2.fromOffset(230, 36)
+	btn.Position = UDim2.fromOffset(25, y)
+	btn.Text = text
+	btn.Font = Enum.Font.GothamSemibold
+	btn.TextScaled = true
+	btn.TextColor3 = Color3.new(1,1,1)
+	btn.BackgroundColor3 = Color3.fromRGB(25,40,80)
+	btn.BorderSizePixel = 0
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0,8)
+
+	btn.MouseButton1Click:Connect(function()
+		callback(btn)
+	end)
+end
+
+local function makeSlider(label, y, min, max, default, onChange)
+	local text = Instance.new("TextLabel", frame)
+	text.Position = UDim2.fromOffset(25, y)
+	text.Size = UDim2.fromOffset(230, 18)
+	text.Text = label .. ": " .. default
+	text.Font = Enum.Font.Gotham
+	text.TextScaled = true
+	text.TextColor3 = Color3.new(1,1,1)
+	text.BackgroundTransparency = 1
+
+	local bar = Instance.new("Frame", frame)
+	bar.Position = UDim2.fromOffset(25, y + 22)
+	bar.Size = UDim2.fromOffset(230, 10)
+	bar.BackgroundColor3 = Color3.fromRGB(40,40,60)
+	bar.BorderSizePixel = 0
+	Instance.new("UICorner", bar).CornerRadius = UDim.new(1,0)
+
+	local fill = Instance.new("Frame", bar)
+	fill.Size = UDim2.fromScale((default-min)/(max-min), 1)
+	fill.BackgroundColor3 = Color3.fromRGB(90,170,255)
+	fill.BorderSizePixel = 0
+	Instance.new("UICorner", fill).CornerRadius = UDim.new(1,0)
+
+	bar.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			local conn
+			conn = RunService.RenderStepped:Connect(function()
+				local pct = math.clamp(
+					(UserInputService:GetMouseLocation().X - bar.AbsolutePosition.X) / bar.AbsoluteSize.X,
+					0,1
+				)
+				fill.Size = UDim2.fromScale(pct,1)
+				local value = min + (max-min)*pct
+				text.Text = label .. ": " .. string.format("%.1f", value)
+				onChange(value)
+			end)
+			UserInputService.InputEnded:Wait()
+			conn:Disconnect()
+		end
+	end)
+end
+
+--====================================
+-- UI CONTENT
+--====================================
+
+local y = 50
+
+makeButton("Speed: OFF", y, function(btn)
+	SpeedEnabled = not SpeedEnabled
+	if Hum then Hum.WalkSpeed = SpeedEnabled and SpeedValue or 16 end
+	btn.Text = "Speed: " .. (SpeedEnabled and "ON" or "OFF")
+end)
+
+y += 45
+makeSlider("Speed", y, 16, 22, SpeedValue, function(v)
+	SpeedValue = v
+	if SpeedEnabled and Hum then Hum.WalkSpeed = v end
+end)
+
+y += 50
+makeSlider("FOV", y, 70, 90, DefaultFOV, function(v)
+	Camera.FieldOfView = v
+	DefaultFOV = v
+end)
+
+y += 55
+makeButton("Jump: Normal", y, function() JumpMode = "Normal" end)
+y += 40
+makeButton("Jump: Medium", y, function() JumpMode = "Medium" end)
+y += 40
+makeButton("Jump: High", y, function() JumpMode = "High" end)
+
+y += 45
+makeButton("Catch Zone: ON", y, function(btn)
+	CatchZoneEnabled = not CatchZoneEnabled
+	btn.Text = "Catch Zone: " .. (CatchZoneEnabled and "ON" or "OFF")
+end)
+
+y += 40
+makeButton("Disc Camera Assist: ON", y, function(btn)
+	CameraAssistEnabled = not CameraAssistEnabled
+	btn.Text = "Disc Camera Assist: " .. (CameraAssistEnabled and "ON" or "OFF")
+end)
+
+y += 40
+makeButton("Trajectory Preview: ON", y, function(btn)
+	TrajectoryEnabled = not TrajectoryEnabled
+	btn.Text = "Trajectory Preview: " .. (TrajectoryEnabled and "ON" or "OFF")
+end)
+
+--====================================
+-- JUMP SYSTEM
+--====================================
+
+Hum.StateChanged:Connect(function(_, state)
+	if not HRP then return end
+
+	if state == Enum.HumanoidStateType.Jumping and not JumpLocked then
+		JumpLocked = true
+		local boost = JumpBoostValues[JumpMode] or 0
+		HRP.AssemblyLinearVelocity += Vector3.new(0, 50 + boost, 0)
+	end
+
+	if state == Enum.HumanoidStateType.Landed then
+		JumpLocked = false
+	end
+end)
+
+--====================================
+-- CATCH ZONE VISUAL
+--====================================
+
+local CatchZone
+RunService.RenderStepped:Connect(function()
+	if not HRP or not CatchZoneEnabled then
+		if CatchZone then CatchZone:Destroy() CatchZone = nil end
+		return
+	end
+
+	if not CatchZone then
+		CatchZone = Instance.new("Part")
+		CatchZone.Shape = Enum.PartType.Ball
+		CatchZone.Size = Vector3.new(CATCH_RADIUS*2, CATCH_RADIUS*2, CATCH_RADIUS*2)
+		CatchZone.Material = Enum.Material.Neon
+		CatchZone.Color = CATCH_COLOR
+		CatchZone.Transparency = CATCH_TRANSPARENCY
+		CatchZone.Anchored = true
+		CatchZone.CanCollide = false
+		CatchZone.Parent = workspace
+	end
+
+	CatchZone.CFrame = HRP.CFrame
+end)
+
+--====================================
+-- DISC CAMERA ASSIST
+--====================================
+
+local function tweenCamera(offset, fov)
+	if not CameraAssistEnabled or not Hum then return end
+	TweenService:Create(Hum, TweenInfo.new(TWEEN_TIME), {CameraOffset = offset}):Play()
+	TweenService:Create(Camera, TweenInfo.new(TWEEN_TIME), {FieldOfView = fov}):Play()
+end
+
+local function bindDisc(tool)
+	if tool.Name ~= DISC_TOOL_NAME then return end
+	tool.Equipped:Connect(function()
+		tweenCamera(CAM_OFFSET_HELD, DefaultFOV + FOV_HELD_BONUS)
+	end)
+	tool.Unequipped:Connect(function()
+		tweenCamera(CAM_OFFSET_DEFAULT, DefaultFOV)
+	end)
+end
+
+for _, t in ipairs(Char:GetChildren()) do
+	if t:IsA("Tool") then bindDisc(t) end
+end
+
+Char.ChildAdded:Connect(function(c)
+	if c:IsA("Tool") then bindDisc(c) end
+end)
+
+--====================================
+-- DISC TRAJECTORY PREVIEW - PARTS-BASED FINAL
+--====================================
+
+local TRAJ_SEGMENT_RADIUS = 0.3
+local TRAJ_MAX_POINTS = 100
+local TRAJ_STEP_TIME = 0.03
+local TRAJ_GRAVITY_FACTOR = 0.21
+local TRAJ_AIR_DRAG = 0.995
+local TRAJ_HOR_BOOST = 2.19
+local TRAJ_VEL_HISTORY = 5
+
+local trajectorySegments = {}
+local trajVelocityHistory = {}
+local correctionOffset = Vector3.new()
+local ActiveDiscPart
+
+-- CREATE SEGMENTS
+local function createTrajectorySegments(count)
+	for _, s in ipairs(trajectorySegments) do s:Destroy() end
+	trajectorySegments = {}
+	for i = 1, count do
+		local part = Instance.new("Part")
+		part.Anchored = true
+		part.CanCollide = false
+		part.Material = Enum.Material.Neon
+		part.Color = Color3.fromRGB(255, 255, 0)
+		part.Size = Vector3.new(TRAJ_SEGMENT_RADIUS*2, 1, TRAJ_SEGMENT_RADIUS*2)
+		part.Transparency = 0
+		part.Parent = workspace
+		table.insert(trajectorySegments, part)
+	end
+end
+createTrajectorySegments(TRAJ_MAX_POINTS)
+
+-- DRAW SEGMENTS
+local function setTrajectorySegment(part, p1, p2, index)
+	if not p1 or not p2 then
+		part.Transparency = 1
+		return
+	end
+	local dir = p2 - p1
+	local mag = math.max(dir.Magnitude, 0.05)
+	part.Size = Vector3.new(TRAJ_SEGMENT_RADIUS*2, mag/2, TRAJ_SEGMENT_RADIUS*2)
+	part.CFrame = CFrame.new(p1 + dir/2, p2) * CFrame.Angles(math.pi/2,0,0)
+	local t = index / TRAJ_MAX_POINTS
+	part.Color = Color3.fromRGB(255,255,0):Lerp(Color3.fromRGB(255,200,0), t)
+	part.Transparency = t * 0.8
+end
+
+-- RESET TRAJECTORY
+local function resetTrajectory()
+	for _, s in ipairs(trajectorySegments) do
+		s.Transparency = 1
+	end
+	trajVelocityHistory = {}
+	correctionOffset = Vector3.new()
+	ActiveDiscPart = nil
+end
+
+-- FIND ACTIVE DISC
+local function findDisc()
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LP and p.Character then
+			for _, obj in ipairs(p.Character:GetDescendants()) do
+				if obj:IsA("BasePart") then
+					local n = obj.Name:lower()
+					if n:find("disc") or n:find("fris") then
+						if obj.AssemblyLinearVelocity.Magnitude > 10 then
+							return obj
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
+-- MAIN LOOP
+RunService.Heartbeat:Connect(function()
+	if not TrajectoryEnabled then
+		resetTrajectory()
+		return
+	end
+
+	ActiveDiscPart = ActiveDiscPart and ActiveDiscPart.Parent and ActiveDiscPart or findDisc()
+	if not ActiveDiscPart then
+		resetTrajectory()
+		return
+	end
+
+	local pos = ActiveDiscPart.Position
+	table.insert(trajVelocityHistory, pos)
+	if #trajVelocityHistory > TRAJ_VEL_HISTORY then
+		table.remove(trajVelocityHistory,1)
+	end
+
+	local finalVelocity = Vector3.new()
+	if #trajVelocityHistory >= 2 then
+		local delta = trajVelocityHistory[#trajVelocityHistory] - trajVelocityHistory[1]
+		local dt = (#trajVelocityHistory-1)*TRAJ_STEP_TIME
+		if dt > 0 then
+			finalVelocity = delta / dt
+		end
+	end
+
+	local horizontalVel = Vector3.new(finalVelocity.X,0,finalVelocity.Z) * TRAJ_HOR_BOOST
+	local verticalVel = Vector3.new(0, finalVelocity.Y,0):Lerp(Vector3.new(0, finalVelocity.Y,0), 0.15)
+	finalVelocity = horizontalVel + verticalVel
+
+	local distanceFactor = math.clamp(horizontalVel.Magnitude / 50, 0, 1)
+	correctionOffset = correctionOffset * (1 - 0.08 * distanceFactor)
+
+	if finalVelocity.Magnitude > 0 then
+		local simPos = pos
+		local simVel = finalVelocity + correctionOffset
+		local simPositions = {}
+		for i = 1, TRAJ_MAX_POINTS do
+			table.insert(simPositions, simPos)
+			simVel = simVel + Vector3.new(0, -Workspace.Gravity*TRAJ_GRAVITY_FACTOR*TRAJ_STEP_TIME, 0)
+			simVel = simVel * TRAJ_AIR_DRAG
+			simPos = simPos + simVel * TRAJ_STEP_TIME
+			if simPos.Y <= 0 then break end
+		end
+		for i = 1, #trajectorySegments do
+			setTrajectorySegment(trajectorySegments[i], simPositions[i], simPositions[i+1], i)
+		end
+	end
+end)
+
+print("✅ Juvo Hub FINAL loaded successfully")
